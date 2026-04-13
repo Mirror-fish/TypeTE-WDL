@@ -82,8 +82,8 @@ VCF → Parse → MakeList → Split → ExtractReads(parallel) → IdentifyMEI
 ### 3.1 Clone the Repository
 
 ```bash
-git clone https://github.com/Mirror-fish/TypeTE_cram.git
-cd TypeTE_cram
+git clone https://github.com/Mirror-fish/TypeTE-WDL.git
+cd TypeTE-WDL
 ```
 
 ### 3.2 Install Cromwell
@@ -124,6 +124,118 @@ Minia and CAP3 may need to be installed separately:
 
 ```bash
 chmod +x scripts/*.sh
+```
+
+### 3.5 Docker Installation (Recommended)
+
+Using Docker avoids installing any dependencies on the host system. A pre-configured
+Dockerfile is included in the repository.
+
+#### Build the image
+
+```bash
+git clone https://github.com/Mirror-fish/TypeTE-WDL.git
+cd TypeTE-WDL
+docker build -t typete-wdl:latest .
+```
+
+The build uses a multi-stage approach:
+1. **Builder stage** - compiles CAP3 and Minia from source
+2. **Runtime stage** - installs samtools, bedtools, BWA, BLAST+, SPAdes, pysam, Cromwell via Conda
+
+All tools are verified at build time. The final image includes everything needed to run the pipeline.
+
+#### Prepare data directory
+
+Organize your data on the host as follows (the layout is a suggestion, not a requirement):
+
+```
+/your/data/
+├── input/
+│   ├── mei_calls.vcf          # xTea or MELT VCF
+│   ├── bam_table.tsv           # sample_name<TAB>path_to_bam_or_cram
+│   └── bams/                   # BAM/CRAM files
+│       ├── HG00096.cram
+│       └── HG00096.cram.crai
+├── reference/
+│   ├── genome.fa               # Reference genome (+ .fai index)
+│   ├── genome.fa.fai
+│   ├── hg38_repeatmasker.bed   # RepeatMasker track
+│   ├── repbase_consensus.fa    # Repbase consensus sequences
+│   ├── te_library/             # TE consensus FASTA per family
+│   ├── te_list.tsv
+│   └── repbase/
+└── output/                     # Pipeline will write results here
+```
+
+> **Note**: Paths inside `bam_table.tsv` must use **container paths** (e.g. `/data/input/bams/HG00096.cram`), not host paths.
+
+#### Edit the Docker inputs template
+
+A ready-to-use inputs template with container paths is provided at
+`wdl/inputs/TypeTE_NRef.docker.inputs.json`. Copy and edit it:
+
+```bash
+cp wdl/inputs/TypeTE_NRef.docker.inputs.json my_inputs.json
+# Edit my_inputs.json — update file names to match your data
+```
+
+Key differences from the standard template:
+- Tool paths are pre-filled (`spades_dir`, `minia_dir`, `cap3_dir`, `blast_dir`)
+- Data paths use `/data/` prefix (matching the bind mount)
+
+#### Run the pipeline
+
+```bash
+docker run --rm \
+    -v /your/data:/data \
+    typete-wdl:latest \
+    java -jar /opt/cromwell/cromwell.jar run \
+        /opt/typete/wdl/TypeTE_NRef.wdl \
+        -i /data/my_inputs.json
+```
+
+Replace `/your/data` with the actual path on your host machine.
+
+#### Interactive mode (debugging)
+
+```bash
+docker run --rm -it -v /your/data:/data typete-wdl:latest bash
+```
+
+This drops you into a shell inside the container with all tools available.
+
+#### Resource limits
+
+For large cohorts, allocate sufficient memory to the container:
+
+```bash
+docker run --rm \
+    --cpus=8 --memory=32g \
+    -v /your/data:/data \
+    typete-wdl:latest \
+    java -Xmx28g -jar /opt/cromwell/cromwell.jar run \
+        /opt/typete/wdl/TypeTE_NRef.wdl \
+        -i /data/my_inputs.json
+```
+
+#### Singularity (HPC clusters)
+
+If your cluster uses Singularity instead of Docker:
+
+```bash
+# Convert Docker image to Singularity SIF
+singularity build typete-wdl.sif docker://typete-wdl:latest
+
+# Or build from a local Docker image
+docker save typete-wdl:latest -o typete-wdl.tar
+singularity build typete-wdl.sif docker-archive://typete-wdl.tar
+
+# Run
+singularity exec --bind /your/data:/data typete-wdl.sif \
+    java -jar /opt/cromwell/cromwell.jar run \
+        /opt/typete/wdl/TypeTE_NRef.wdl \
+        -i /data/my_inputs.json
 ```
 
 ---
